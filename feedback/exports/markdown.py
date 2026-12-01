@@ -25,8 +25,11 @@ def render_markdown(snapshot, analysis, config):
         f"对比期间：{previous['start']} 至 {previous['end']}（上周相同日期）", "",
         "## 反馈概况", "",
         f"本期有效反馈：{snapshot['total']:,} 条；上周同期：{snapshot['previous_total']:,} 条。"
-        f"变化：{change(snapshot['total'], snapshot['previous_total'])}。", "",
-        "## 有价值的玩家建议", ""]
+        f"变化：{change(snapshot['total'], snapshot['previous_total'])}。", ""]
+    if "bug_feedback_count" in snapshot:
+        lines += [f"本期按原始标签统计：BUG 反馈 {snapshot['bug_feedback_count']:,} 条，"
+                  f"建议反馈 {snapshot['suggestion_feedback_count']:,} 条。", ""]
+    lines += ["## 有价值的玩家建议", ""]
     if not analysis["suggestions"]:
         lines.append("本期未发现明确、具体的产品改进建议。")
     feedback_ids_in_current = ({str(fid) for fid in snapshot["current"]["反馈ID"]}
@@ -40,7 +43,7 @@ def render_markdown(snapshot, analysis, config):
         from ..bug_review import render_section
         if any(fid not in feedback_ids_in_current for item in analysis["bugs"] for fid in item["feedback_ids"]):
             raise ValueError("BUG 引用了不属于本期有效反馈的记录。")
-        lines += ["", render_section(analysis["bugs"]).strip()]
+        lines += ["", render_section(analysis["bugs"], bug_feedback_count=snapshot.get("bug_feedback_count", 0)).strip()]
     lines += ["", "## 反馈统计", "",
         "| 反馈模块 | 本期数量 | 上周同期数量 | 变化 | 重点问题分析 |",
         "| :--- | :--- | :--- | :--- | :--- |"]

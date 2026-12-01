@@ -122,9 +122,9 @@ The supplied 2026-11-10 feedback workbook contains 40 records dated **2026-11-08
 
 ## Okey
 
-Okey keeps a backend `反馈标签` when it matches a standard II category in the label workbook. For blank or legacy labels, AI matches the feedback to a standard II category, using `信息不完整` when the text gives too little information. The configured taxonomy determines the I category. Source labels `重复反馈` and `无效反馈` are excluded at import processing.
+Okey first applies the import filters, including `重复反馈` and `无效反馈`. An exact match between the trimmed backend `反馈标签` and a configured II category determines the I category. The III category is empty. Blank and unknown labels go to **排除反馈明细** with the original label and the reason `未匹配原标签`. They are excluded from both periods’ counts and shares.
 
-AI translates Turkish feedback into Chinese and may choose a matching Turkish III theme within the fixed II category. Unclear content still counts, and actual abuse is excluded. The final standard II categories `建议与一般支持` and `BUG` define candidates for the existing suggestion and malfunction review workflows.
+AI translates matched feedback into Chinese; wording and abusive language do not affect inclusion. The overview counts all current feedback with configured BUG and suggestion labels (defaults: `BUG` and `建议与一般支持`). The separate review sections summarize issues and suggestions found in those pools.
 
 To enable Feishu later, set `feishu.enabled` to `true` in `config/okey/settings.json` and supply `FEISHU_OKEY_WEBHOOK` in the environment. For detail sync, also set `feishu.spreadsheet.enabled` to `true`, fill in `feishu.spreadsheet.url`, and supply `FEISHU_APP_ID_OKEY` and `FEISHU_APP_SECRET_OKEY`. See the destination access and connection check below (use `--check okey`).
 

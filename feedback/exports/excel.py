@@ -26,7 +26,10 @@ def write_excel(snapshot, config, path):
         groups.append(("excluded", "排除反馈明细"))
     for key, title in groups:
         columns = EXCLUDED_COLUMNS if key == "excluded" else config.get("detail_columns", COLUMNS)
-        rows = snapshot[key].loc[~abuse_mask(snapshot[key])].sort_values(["最终标签", "具体主题", "三级主题", "反馈时间", "反馈ID"])
+        unmatched = key == "excluded" and config.get("classification_source") == "source_label"
+        if unmatched:
+            columns = {**columns, "反馈标签": "原始反馈标签"}
+        rows = snapshot[key].loc[~abuse_mask(snapshot[key], config)].sort_values(["最终标签", "具体主题", "三级主题", "反馈时间", "反馈ID"])
         if key == "excluded" and rows.empty:
             continue
         sheet = book.create_sheet(title)
@@ -34,10 +37,13 @@ def write_excel(snapshot, config, path):
         period = snapshot["selection"]["periods"]["current" if key == "excluded" else key]
         sheet["A1"] = f"{config['name']} · {title}"
         sheet["A1"].font = Font(size=16, bold=True, color="0F172A")
-        sheet["A2"] = (f"本期及上周同期 · {len(rows)} 条语义排除反馈，不计入统计" if key == "excluded" else
+        exclusion = "未匹配原标签的反馈" if unmatched else "语义排除反馈"
+        sheet["A2"] = (f"本期及上周同期 · {len(rows)} 条{exclusion}，不计入统计" if key == "excluded" else
                        f"{period['start']} 至 {period['end']}（含首尾日期） · {len(rows)} 条")
         sheet["A2"].font = Font(size=11, color="64748B")
         widths = [20, 20, 24, 64, 64, 40] if key == "excluded" else [20, 24, 20, 20, 12, 24, 64, 64, 40]
+        if unmatched:
+            widths.append(24)
         for column, (name, width) in enumerate(zip(columns.values(), widths), 1):
             sheet.column_dimensions[get_column_letter(column)].width = width
             cell = sheet.cell(4, column, name)

@@ -81,7 +81,7 @@ function post(url, data) {
     return api(url, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(data)});
 }
 
-const promptLabels = {classification: "翻译与分类", suggestions: "玩家建议", issues: "重点问题", bugs: "疑似 BUG"};
+const promptLabels = {classification: "翻译与分类", translation: "反馈翻译", suggestions: "玩家建议", issues: "重点问题", bugs: "疑似 BUG"};
 const promptUrl = `${gameApi}/prompts`;
 let promptConfig = null, promptDrafts = {};
 let loadingPrompts = false, savingPrompt = false;
@@ -815,6 +815,7 @@ async function displayJob(data) {
         if (Number.isInteger(finalSelection.processed_count)) {
             $("#period-counts").textContent = `本期有效 ${data.result.total.toLocaleString()} 条 · 上周同期有效 ${data.result.previous_total.toLocaleString()} 条`;
             $("#selection-note").textContent = `已分析 ${finalSelection.processed_count.toLocaleString()} 条候选反馈，保留两期共 ${finalSelection.selected_count.toLocaleString()} 条有效反馈。` +
+                (finalSelection.unmatched_in_period ? `其中 ${finalSelection.unmatched_in_period} 条未匹配原标签，原标签与原因见 Excel“排除反馈明细”。` : "") +
                 (finalSelection.semantic_excluded_in_period ? `另排除 ${finalSelection.semantic_excluded_in_period} 条内容不明确或无法理解的反馈，原文与原因见 Excel“排除反馈明细”。` : "") +
                 (finalSelection.abusive_excluded_in_period ? `已剔除 ${finalSelection.abusive_excluded_in_period} 条含辱骂内容的反馈，不计入统计，也不导出。` : "");
         }

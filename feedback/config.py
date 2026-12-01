@@ -37,7 +37,7 @@ def load_settings(root=ROOT):
 
 
 def read_prompt_templates(folder):
-    names = ["classification", "suggestions", "issues"]
+    names = ["translation" if folder.name == "okey" else "classification", "suggestions", "issues"]
     if (folder / "prompts" / "bugs.md").exists():
         names.append("bugs")
     return {name: (folder / "prompts" / f"{name}.md").read_text(encoding="utf-8") for name in names}
@@ -111,14 +111,12 @@ def validate_project_config(code, root, value, default):
         raise ValueError("术语应由非空术语名称及其详细说明组成。")
 
     effective = load_config(code, root, project_overrides=value)
-    if "含辱骂内容" not in schema.get("exclusion_reasons", ["含辱骂内容"]):
-        raise ValueError("语义排除原因必须保留「含辱骂内容」。")
     if effective.get("classification_source") == "source_label":
         themes = effective["source_label_modules"]
-        if themes.get("信息不完整") != "其他":
-            raise ValueError("请在「其他」下保留标准二级标签「信息不完整」。")
         if any(label not in themes for key in ("suggestion_labels", "bug_labels") for label in settings[key]):
             raise ValueError("建议和 BUG 标签必须存在于标准二级标签表中。")
+    elif "含辱骂内容" not in schema.get("exclusion_reasons", ["含辱骂内容"]):
+        raise ValueError("语义排除原因必须保留「含辱骂内容」。")
 
 
 def load_config(code, root=ROOT, prompt_overrides=None, project_overrides=None):
@@ -155,8 +153,8 @@ def load_config(code, root=ROOT, prompt_overrides=None, project_overrides=None):
     labels = config["schema"].get("labels")
     validate_labels(labels)
     if config.get("classification_source") == "source_label":
-        if "其他" not in labels:
-            raise ValueError("按源标签分类时必须配置一级类别「其他」。")
+        # Saved configurations may still contain the retired semantic exclusions.
+        config["schema"] = {k: v for k, v in config["schema"].items() if k != "exclusion_reasons"}
         source_label_modules = {}
         for module, group in labels.items():
             for theme in group["themes"]:
@@ -184,6 +182,7 @@ def load_config(code, root=ROOT, prompt_overrides=None, project_overrides=None):
             instructions = REPORT_LANGUAGE_INSTRUCTIONS
             if code == "okey":
                 instructions = instructions.replace("阿拉伯语", "土耳其语").replace("阿语", "土语").replace("中阿混写", "中土混写")
+                instructions += "\n本项目以程序按原始标签选出的全部反馈为候选。即使旧提示要求按措辞排除反馈，也须从每条候选的具体诉求或异常中提炼。"
             config[name + "_prompt"] += instructions
             terminology = config["schema"].get("terminology")
             if terminology:

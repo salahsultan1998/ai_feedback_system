@@ -15,7 +15,7 @@ def analyze_bugs(snapshot, config, cache_dir, progress, should_stop=None):
     # supplying an older or manually constructed snapshot.
     if "排除原因" not in current:
         current["排除原因"] = ""
-    current = current.loc[~abuse_mask(current)]
+    current = current.loc[~abuse_mask(current, config)]
     if "是否有效" in current:
         current = current.loc[current["是否有效"].eq("是")]
     if "反馈标签" not in current:

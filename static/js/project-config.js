@@ -365,10 +365,12 @@
                 }
                 return panel;
             })));
+        fields.append(labels, dictionary);
+        if (workspace.dataset.game === "okey") return;
         const exclusions = section("语义排除原因", "AI 使用的排除原因，每行一项");
         const reasons = draft.schema.exclusion_reasons || ["缺少明确反馈对象或诉求", "内容无法理解", "含辱骂内容"];
         exclusions.append(input("排除原因", reasons, value => { draft.schema.exclusion_reasons = value; }));
-        fields.append(labels, dictionary, exclusions);
+        fields.append(exclusions);
     }
     function renderSettings() {
         const advanced = section("导入与处理参数", "调整后用于新的上传或报告任务");

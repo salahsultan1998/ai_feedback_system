@@ -8,7 +8,7 @@ import threading
 import pandas as pd
 
 from . import ai_client
-from .policies import ABUSE_REASON, is_suggestion_label
+from .policies import ABUSE_REASON, UNMATCHED_SOURCE_LABEL, is_suggestion_label
 from .storage import atomic_csv, read_csv
 from .taxonomy import validate_path
 
@@ -34,28 +34,23 @@ label 为 I 类别，theme 为 II 类别，subtheme 为 theme.children 中的 II
 {"results":[{"feedback_id":"原样的字符串 ID","translation_zh":"简体中文翻译","label":"I 类别或空字符串","theme":"II 类别或空字符串","subtheme":"III 类别或空字符串","is_valid":true,"exclusion_reason":""}]}
 """
 
-SOURCE_LABEL_BATCH_INSTRUCTIONS = """
+TRANSLATION_BATCH_INSTRUCTIONS = """
 
-输入为 JSON 对象，feedbacks 数组中的每项包含 feedback_id、feedback、original_label。
-独立处理每项，原样返回 feedback_id 字符串（包括前导零），每项恰好返回一次。
-将原文翻译为简体中文。短句、没有明确诉求或无法理解的内容仍为有效；无法翻译时如实标注，不编造原意。
-仅当玩家实际使用辱骂语言时，返回 is_valid=false、exclusion_reason="含辱骂内容"、theme=""、subtheme=""。单纯举报别人辱骂不属此类。
-其余一律返回 is_valid=true、exclusion_reason=""。is_valid 必须为布尔值。
-original_label 是后台标签。如果它已在标准表中，二级标签以后台为准，theme 可以留空。
-后台标签为空或不在标准表时，结合原文和旧标签含义，返回最贴近的一个标准二级标签作为 theme，必须逐字使用标准名称。实在无法判断时选“信息不完整”。
-只可从最终二级标签对应的 children 中原样选择一个三级主题作为 subtheme；无可靠匹配时留空。一级和候选筛选由系统确定。
-只返回以下 JSON 对象：
-{"results":[{"feedback_id":"原样的字符串 ID","translation_zh":"简体中文翻译","theme":"需要补匹配时填标准二级标签，否则可留空","subtheme":"三级主题或空字符串","is_valid":true,"exclusion_reason":""}]}
+逐条翻译 feedbacks 中的 feedback，每条恰好返回一次，原样保留 feedback_id 字符串及前导零。
+只返回一个 JSON 对象，格式如下：
+{"results":[{"feedback_id":"原样的字符串 ID","translation_zh":"简体中文翻译"}]}
 """
 
 
 def result_columns(config):
+    if config.get("classification_source") == "source_label":
+        return {"translation_zh": "中文翻译"}
     return {**RESULT_COLUMNS, **({"is_bug": "是否疑似BUG"} if config.get("candidate_source") == "ai" else {})}
 
 
 def batch_instructions(config):
     if config.get("classification_source") == "source_label":
-        return SOURCE_LABEL_BATCH_INSTRUCTIONS
+        return TRANSLATION_BATCH_INSTRUCTIONS
     if config.get("candidate_source") != "ai":
         return BATCH_INSTRUCTIONS
     return BATCH_INSTRUCTIONS.replace(
@@ -65,30 +60,15 @@ def batch_instructions(config):
               '"is_valid":true,"exclusion_reason":"","is_suggestion":false,"is_bug":false}')
 
 
-def source_classification(original_label, matched_theme, subtheme, config):
-    modules = config["source_label_modules"]
-    theme = original_label.strip()
-    if theme not in modules:
-        theme = matched_theme.strip() if isinstance(matched_theme, str) else ""
-        if theme not in modules:
-            raise ValueError("后台标签不在标准表内，模型须返回一个标准二级标签。")
-    label = modules[theme]
-    try:
-        validate_path(label, theme, subtheme, config["schema"])
-    except ValueError:
-        # A suggested child outside the fixed backend category is not a classification.
-        subtheme = ""
-    return label, theme, subtheme
-
-
 def validate_result(result, config, original_label=""):
-    from_source = config.get("classification_source") == "source_label"
-    fields = ("translation_zh", "subtheme", "exclusion_reason")
-    if not from_source:
-        fields += ("label", "theme")
+    if config.get("classification_source") == "source_label":
+        translation = result.get("translation_zh") if isinstance(result, dict) else None
+        if not isinstance(translation, str) or not translation.strip():
+            raise ValueError("模型须返回非空的中文翻译。")
+        return {"translation_zh": translation.strip()}
+    fields = ("translation_zh", "subtheme", "exclusion_reason", "label", "theme")
     if not isinstance(result, dict) or any(not isinstance(result.get(k), str) for k in fields):
-        category = "三级主题" if from_source else "三层分类"
-        raise ValueError(f"模型必须返回翻译、{category}和排除原因字符串。")
+        raise ValueError("模型必须返回翻译、三层分类和排除原因字符串。")
     if type(result.get("is_valid")) is not bool:
         raise ValueError("是否有效必须为布尔值。")
     translation = result["translation_zh"].strip()
@@ -96,22 +76,16 @@ def validate_result(result, config, original_label=""):
     reason = result["exclusion_reason"].strip()
     if not translation:
         raise ValueError("模型翻译为空。")
-    if from_source:
-        label, theme, subtheme = (source_classification(original_label, result.get("theme"), subtheme, config)
-                                  if result["is_valid"] else ("", "", ""))
-        reasons = [ABUSE_REASON]
-    else:
-        label, theme = result["label"].strip(), result["theme"].strip()
-        reasons = config["schema"].get("exclusion_reasons", EXCLUSION_REASONS)
+    label, theme = result["label"].strip(), result["theme"].strip()
+    reasons = config["schema"].get("exclusion_reasons", EXCLUSION_REASONS)
     if result["is_valid"]:
-        if not from_source:
-            validate_path(label, theme, subtheme, config["schema"])
+        validate_path(label, theme, subtheme, config["schema"])
         if reason:
             raise ValueError("有效反馈的排除原因必须为空。")
     elif label or theme or subtheme or reason not in reasons:
         raise ValueError("无效反馈须有合法排除原因，三层分类必须全部为空。")
     checked = {"translation_zh": translation, "label": label, "theme": theme, "subtheme": subtheme,
-            "is_suggestion": result["is_valid"] and is_suggestion_label(theme if from_source else original_label, config),
+            "is_suggestion": result["is_valid"] and is_suggestion_label(original_label, config),
             "is_valid": result["is_valid"], "exclusion_reason": reason}
     if config.get("candidate_source") == "ai":
         for field in ("is_suggestion", "is_bug"):
@@ -123,14 +97,14 @@ def validate_result(result, config, original_label=""):
 
 def validate_cached_result(row, config):
     value = {field: row.get(column) for field, column in result_columns(config).items()}
+    if config.get("classification_source") == "source_label":
+        validate_result(value, config)
+        return
     for field in (["is_suggestion", "is_valid", "is_bug"] if config.get("candidate_source") == "ai" else ["is_suggestion", "is_valid"]):
         if value[field] not in {"是", "否"}:
             raise ValueError("旧结果缺少有效性或建议判断，需要按新规则处理。")
         value[field] = value[field] == "是"
     checked = validate_result(value, config, row.get("反馈标签", ""))
-    if config.get("classification_source") == "source_label" and any(
-            value[field] != checked[field] for field in ("label", "theme", "subtheme")):
-        raise ValueError("旧分类与源标签不一致，需要按新规则处理。")
     if value["is_suggestion"] != checked["is_suggestion"]:
         raise ValueError("旧建议判断与原标签不一致，需要按新规则处理。")
     if config.get("candidate_source") == "ai" and value["is_bug"] != checked["is_bug"]:
@@ -138,13 +112,15 @@ def validate_cached_result(row, config):
 
 
 def fingerprint(row, config):
-    content = ["three-level-source-suggestions-no-abuse-v4", config["game"], ai_client.model_name(config), config["classification_prompt"], BATCH_INSTRUCTIONS,
-               config.get("suggestion_labels", ["建议"]),
-               str(row["反馈ID"]), str(row["用户自己填写的内容"]), str(row["反馈标签"])]
-    if config.get("candidate_source") == "ai":
-        content.extend(["ai-candidates-v1", batch_instructions(config)])
     if config.get("classification_source") == "source_label":
-        content.extend(["source-label-classification-v1", SOURCE_LABEL_BATCH_INSTRUCTIONS])
+        content = ["okey-translation-v1", ai_client.model_name(config), config["translation_prompt"],
+                   TRANSLATION_BATCH_INSTRUCTIONS, str(row["反馈ID"]), str(row["用户自己填写的内容"])]
+    else:
+        content = ["three-level-source-suggestions-no-abuse-v4", config["game"], ai_client.model_name(config), config["classification_prompt"], BATCH_INSTRUCTIONS,
+                   config.get("suggestion_labels", ["建议"]),
+                   str(row["反馈ID"]), str(row["用户自己填写的内容"]), str(row["反馈标签"])]
+        if config.get("candidate_source") == "ai":
+            content.extend(["ai-candidates-v1", batch_instructions(config)])
     return hashlib.sha256(json.dumps(content, ensure_ascii=False).encode()).hexdigest()
 
 
@@ -194,8 +170,22 @@ def process_feedback(rows, config, path, progress, should_stop=None):
     output = [*columns.values(), "错误", "处理指纹"]
     for column in output:
         result[column] = ""
+    from_source = config.get("classification_source") == "source_label"
+    if from_source:
+        # Derive these columns afresh, including on a translation cache hit.
+        themes = result["反馈标签"].str.strip()
+        modules = themes.map(config["source_label_modules"])
+        matched = modules.notna()
+        result["最终标签"] = modules.fillna("")
+        result["具体主题"] = themes.where(matched, "")
+        result["三级主题"] = ""
+        result["是否有效"] = matched.map({True: "是", False: "否"})
+        result["排除原因"] = matched.map({True: "", False: UNMATCHED_SOURCE_LABEL})
+        result["是否建议"] = (matched & themes.isin(config["suggestion_labels"])).map({True: "是", False: "否"})
     pending = []
     for index, row in result.iterrows():
+        if from_source and not matched.at[index]:
+            continue
         old = saved.get(str(row["反馈ID"]), {})
         key = fingerprint(row, config)
         valid = old.get("处理指纹") == key and not old.get("错误")
@@ -223,11 +213,15 @@ def process_feedback(rows, config, path, progress, should_stop=None):
     lock = threading.Lock()
     request_blocked = threading.Event()
     indices = {str(result.at[index, "反馈ID"]): index for index in pending}
-    items = [{"feedback_id": str(result.at[index, "反馈ID"]),
-              "feedback": result.at[index, "用户自己填写的内容"],
-              "original_label": result.at[index, "反馈标签"]} for index in pending]
+    items = []
+    for index in pending:
+        item = {"feedback_id": str(result.at[index, "反馈ID"]), "feedback": result.at[index, "用户自己填写的内容"]}
+        if not from_source:
+            item["original_label"] = result.at[index, "反馈标签"]
+        items.append(item)
     batches = list(make_batches(items, batch_size, max_chars))
-    prompt = config["classification_prompt"] + batch_instructions(config)
+    prompt = config["translation_prompt" if from_source else "classification_prompt"] + batch_instructions(config)
+    message = "正在翻译已匹配原标签的反馈" if from_source else "正在批量翻译与分类"
 
     def record(answers, errors):
         nonlocal done
@@ -242,7 +236,7 @@ def process_feedback(rows, config, path, progress, should_stop=None):
                 result.at[indices[feedback_id], "错误"] = error
             done += len(answers)
             save()
-            progress(stage="processing", message="正在批量翻译与分类", done=done, total=len(result))
+            progress(stage="processing", message=message, done=done, total=len(result))
 
     def process_batch(batch):
         payload = {"feedbacks": batch}
@@ -250,7 +244,7 @@ def process_feedback(rows, config, path, progress, should_stop=None):
 
         def validate(value):
             remaining = [item["feedback_id"] for item in payload["feedbacks"]]
-            sources = {item["feedback_id"]: item["original_label"] for item in payload["feedbacks"]}
+            sources = {item["feedback_id"]: item.get("original_label", "") for item in payload["feedbacks"]}
             answers, invalid = validate_batch(value, remaining, config, sources)
             if answers:
                 accepted.update(answers)
@@ -280,7 +274,7 @@ def process_feedback(rows, config, path, progress, should_stop=None):
             record({}, unresolved)
 
     save()
-    progress(stage="processing", message="正在批量翻译与分类", done=done, total=len(result))
+    progress(stage="processing", message=message, done=done, total=len(result))
     size = config["concurrency"]
     with ThreadPoolExecutor(max_workers=size) as pool:
         for offset in range(0, len(batches), size):

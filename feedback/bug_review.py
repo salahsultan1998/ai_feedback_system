@@ -10,6 +10,7 @@ from .review_state import (MAX_TEXT_CHARS, ReviewConflict, load_snapshot, lock_r
 
 HEADING = "## BUG 反馈"
 EMPTY_TEXT = "本期无 BUG反馈。"
+NO_ISSUES_TEXT = "本期没有列入清单的疑似问题。"
 UNAVAILABLE_REASON = "此报告尚未生成BUG 清单，请重新生成报告。"
 
 
@@ -36,13 +37,13 @@ def _entry_prefix(index, item, legacy):
     return f"{index}. **【{safe(item['code'])} · {safe(item['label'])} · {safe(categories)}】** "
 
 
-def render_section(bugs, *, with_ids=False, legacy=False):
+def render_section(bugs, *, with_ids=False, legacy=False, bug_feedback_count=0):
     """List the included BUGs in report order."""
     from .exports.markdown import safe
 
     lines = [HEADING, ""]
     if not bugs:
-        return "\n".join(lines + [EMPTY_TEXT, "", ""])
+        return "\n".join(lines + [NO_ISSUES_TEXT if bug_feedback_count else EMPTY_TEXT, "", ""])
     references = {fid for item in bugs for fid in item["feedback_ids"]}
     lines += [f"共整理 **{len(bugs)} 个疑似问题，涉及 {len(references)} 条反馈**。以下为玩家描述，尚需进一步核实。", ""]
     if with_ids:
@@ -65,11 +66,11 @@ def _parts(text):
     return text[:start.start()], text[start.start():offset], text[offset:]
 
 
-def _active(section, originals):
+def _active(section, originals, bug_feedback_count=0):
     """Read current edits from Markdown, anchored by immutable IDs and references."""
     by_code = {item["code"]: item for item in originals}
     lines = [line for line in section.splitlines() if line.strip()]
-    if lines == [HEADING, EMPTY_TEXT]:
+    if lines == [HEADING, NO_ISSUES_TEXT if bug_feedback_count else EMPTY_TEXT]:
         return {}
     if len(lines) < 3 or lines[0] != HEADING:
         raise ValueError(" BUG 清单结构已变化，请重新生成报告后编辑。")
@@ -123,7 +124,7 @@ def _read(folder, text=None, include_sources=True):
             result["bugs"] = []
         return result
     originals = data["bugs"]
-    active = _active(parts[1], originals)
+    active = _active(parts[1], originals, data.get("bug_feedback_count", 0))
     reason = lock_reason(folder) or ("本期没有可核查的 BUG。" if not originals else "")
     result.update(editable=not reason, locked_reason=reason,
                   modified=list(active) != [item["code"] for item in originals] or any(
@@ -157,7 +158,8 @@ def save(folder, version, bugs):
         raise ValueError(state["locked_reason"])
     if not isinstance(version, str) or version != state["version"]:
         raise ReviewConflict("报告已更新，请重新打开 BUG 核查界面后再保存。")
-    originals = load_snapshot(folder)["bugs"]
+    snapshot = load_snapshot(folder)
+    originals = snapshot["bugs"]
     if not isinstance(bugs, list) or len(bugs) != len(originals):
         raise ValueError("只能核查现有 BUG，不能新增、删除或更换问题编号。")
     included = []
@@ -177,7 +179,8 @@ def save(folder, version, bugs):
             included.append({**original, "text": plain_text(value.strip()),
                              "feedback_ids": [fid for fid in original["feedback_ids"] if fid in ids]})
     prefix, section, suffix = _parts(current)
-    updated_section = render_section(included, with_ids=len(included) != len(originals))
+    updated_section = render_section(included, with_ids=len(included) != len(originals),
+                                     bug_feedback_count=snapshot.get("bug_feedback_count", 0))
     if section != updated_section:
         updated = validate_report_language(prefix + updated_section + suffix)
         temporary = folder / "report.bugs.tmp.md"

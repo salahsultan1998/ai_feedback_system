@@ -83,7 +83,9 @@ def initialize(folder, snapshot, analysis, markdown):
             if not ids or any(not isinstance(fid, str) or fid not in rows for fid in ids):
                 raise ValueError("疑似 BUG 引用了不属于本期有效反馈的记录。")
         parts = bug_review._parts(markdown)
-        if parts is None or bug_review._active(parts[1], bugs) != {item["code"]: item for item in bugs}:
+        if "bug_feedback_count" in snapshot:
+            data["bug_feedback_count"] = snapshot["bug_feedback_count"]
+        if parts is None or bug_review._active(parts[1], bugs, data.get("bug_feedback_count", 0)) != {item["code"]: item for item in bugs}:
             raise ValueError("报告 BUG 清单与原文快照不一致，无法保存核查资料。")
         data["bugs"] = bugs
     references = dict.fromkeys(fid for item in [*suggestions, *data.get("bugs", [])] for fid in item["feedback_ids"])
